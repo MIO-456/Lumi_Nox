@@ -17,6 +17,7 @@ web board run even with silent demo speech; no commercial game is required.
 | `kingdom_rush/` | Lua bridge, patcher and tower-defense AI | `python -m games.kingdom_rush.ai --dry-run` |
 | `word_games/wordle/` | Wordle frontend and entropy solver | `python -m games.word_games.wordle.bot --no-llm` |
 | `word_games/handle/` | Handle frontend and Chinese-idiom solver | `python -m games.word_games.handle.bridge` |
+| `shadow_ops/` | Turn-based stealth prototype: Canvas frontend plus a stdlib static server (no AI bridge yet) | `python -m games.shadow_ops.server` |
 
 The word games share the isolated worker process in `word_games/solver_client.py`
 and `word_games/solver_worker.py` so expensive entropy search cannot stall the host.
