@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>暗影行动：肃清协议 — 原型 v0.1</title>
+<style>
+  :root{
+    --bg:#080b10;
+    --panel:#111823;
+    --line:#1f2c3d;
+    --green:#4ee1a0;
+    --orange:#ffb347;
+    --red:#ff5d5d;
+    --text:#cfe0ee;
+    --dim:#5b7085;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:"Consolas","Courier New",monospace;
+    -webkit-font-smoothing:none;
+  }
+  #app{
+    max-width:1000px;margin:0 auto;padding:14px 14px 28px;
+  }
+  h1{
+    font-size:15px;letter-spacing:3px;margin:0 0 10px;
+    color:var(--text);font-weight:normal;
+  }
+  h1 span{color:var(--dim);font-size:12px;letter-spacing:1px;}
+  #stage{
+    position:relative;border:2px solid var(--line);background:#0a0f16;
+    line-height:0;
+  }
+  canvas{
+    display:block;width:100%;height:auto;
+    image-rendering:pixelated;
+    image-rendering:crisp-edges;
+  }
+  #hud{
+    display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;
+    font-size:14px;
+  }
+  .card{
+    background:var(--panel);border:2px solid var(--line);
+    padding:8px 12px;flex:1;min-width:150px;
+  }
+  .card .label{font-size:11px;color:var(--dim);letter-spacing:2px;}
+  .card .val{font-size:20px;margin-top:2px;letter-spacing:1px;}
+  .card.a{border-color:#1d4a3a;}
+  .card.a .val{color:var(--green);}
+  .card.b{border-color:#5a4520;}
+  .card.b .val{color:var(--orange);}
+  .card.alert{border-color:#4a1d1d;}
+  .card.alert .val{color:var(--red);}
+  .card.active{background:#16202e;box-shadow:inset 0 0 0 2px #2a4a68;}
+  #bar{
+    display:flex;gap:10px;margin-top:10px;align-items:center;flex-wrap:wrap;
+  }
+  button{
+    font-family:inherit;font-size:14px;letter-spacing:2px;
+    background:#1a2836;color:var(--text);border:2px solid #2c415a;
+    padding:10px 18px;cursor:pointer;
+  }
+  button:hover{background:#223447;}
+  button:active{transform:translateY(1px);}
+  #log{
+    margin-top:10px;background:var(--panel);border:2px solid var(--line);
+    padding:8px 12px;font-size:13px;color:var(--dim);
+    height:64px;overflow:hidden;line-height:1.6;
+  }
+  #log b{color:var(--text);font-weight:normal;}
+  .hint{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.8;}
+  .k{color:var(--green);}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>暗影行动 · 肃清协议 <span>／ 原型 v0.1 — 地形 · 视野 · AP</span></h1>
+
+  <div id="stage"><canvas id="board"></canvas></div>
+
+  <div id="hud">
+    <div class="card a" id="cardA">
+      <div class="label">幽灵</div>
+      <div class="val" id="apA">AP 3</div>
+    </div>
+    <div class="card b" id="cardB">
+      <div class="label">先知</div>
+      <div class="val" id="apB">AP 3</div>
+    </div>
+    <div class="card alert">
+      <div class="label">警戒值</div>
+      <div class="val" id="alertVal">0 / 10</div>
+    </div>
+    <div class="card">
+      <div class="label">回合</div>
+      <div class="val" id="turnVal">1</div>
+    </div>
+  </div>
+
+  <div id="bar">
+    <button id="endTurn">结算回合 (空格)</button>
+    <button id="newMap">重开 (R)</button>
+  </div>
+
+  <div id="log"></div>
+
+  <div class="hint">
+    点击棋子选中 → 点击格子移动（AP 自动扣除，办公室杂物格 2AP）。<br>
+    视野 = 从棋子向外数 <b>5</b> 格。红区是敌人视野，踩进去会涨警戒。<br>
+    两名特工必须<b>都站上目标点</b>才算完成任务。
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   暗影行动：肃清协议 — 网页原型
+   阶段一：地形拼盘 · 视野可视化 · 双人 AP · 巡逻敌人
+   ============================================================ */
+
+const W = 21, H = 13, CELL = 36;
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+canvas.width = W * CELL;
+canvas.height = H * CELL;
+
+/* ---------------- 地形定义 ---------------- */
+// cost = 进入该格消耗的 AP
+const TERRAIN = {
+  CORRIDOR: { key:'corridor', name:'走廊',   color:'#22303f', cost:1 },
+  OFFICE:   { key:'office',   name:'办公室', color:'#2b3c4e', cost:2 },
+  CORNER:   { key:'corner',   name:'拐角',   color:'#35495f', cost:1 },
+  OPEN:     { key:'open',     name:'空地',   color:'#141d28', cost:1 },
+};
+const T = TERRAIN;
+const KIND = [T.CORRIDOR, T.OFFICE, T.CORNER, T.OPEN];
+
+/* ---------------- 工具 ---------------- */
+const idx = (x, y) => y * W + x;
+const inb = (x, y) => x >= 0 && x < W && y >= 0 && y < H;
+const rnd = n => Math.floor(Math.random() * n);
+const pick = a => a[rnd(a.length)];
+
+function hash(x, y) {
+  let n = (x * 374761393 + y * 668265263) | 0;
+  n = (n ^ (n >> 13)) * 1274126177 | 0;
+  return ((n ^ (n >> 16)) >>> 0) / 4294967295;
+}
+
+/* ---------------- 全局状态 ---------------- */
+let map = [];        // 地形索引
+let agents = [];     // 玩家
+let enemies = [];    // 敌人
+let objective = null;
+let alertLevel = 0;
+let turn = 1;
+let selected = 0;    // 当前选中的特工
+let ghostPath = null;      // 预览路径
+let flash = null;          // 提示文字
+const ALERT_MAX = 10;
+const AGENT_AP = 3;
+const VIEW_AGENT = 5;
+
+/* ============================================================
+   地图生成：四种地形随机拼盘
+   ============================================================ */
+function genMap() {
+  map = new Array(W * H).fill(3);   // 3 = OPEN
+
+  const midY = (H - 1) >> 1;
+  const midX = (W - 1) >> 1;
+
+  // 1. 十字走廊骨架（保证连通）
+  for (let x = 0; x < W; x++) {
+    map[idx(x, midY)] = 0;
+    map[idx(x, midY - 3)] = 0;
+    map[idx(x, midY + 3)] = 0;
+  }
+  for (let y = 0; y < H; y++) {
+    map[idx(midX, y)] = 0;
+    map[idx(5, y)] = 0;
+    map[idx(W - 6, y)] = 0;
+  }
+
+  // 2. 办公室块（不连成大块：每个块周围留一圈非办公室）
+  let placed = 0, guard = 0;
+  while (placed < 5 && guard++ < 200) {
+    const w = 2 + rnd(2), h = 1 + rnd(2);
+    const x = 1 + rnd(W - w - 2), y = 1 + rnd(H - h - 2);
+    // 与已有办公室保持间距
+    let ok = true;
+    for (let dy = -1; dy <= h; dy++)
+      for (let dx = -1; dx <= w; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (inb(nx, ny) && map[idx(nx, ny)] === 1) { ok = false; }
+      }
+    if (!ok) continue;
+    for (let dy = 0; dy < h; dy++)
+      for (let dx = 0; dx < w; dx++) map[idx(x + dx, y + dy)] = 1;
+    placed++;
+  }
+
+  // 3. 拐角（保底数量，散布在地图上当掩体）
+  let corners = 0, g2 = 0;
+  while (corners < 16 && g2++ < 400) {
+    const x = 1 + rnd(W - 2), y = 1 + rnd(H - 2);
+    if (map[idx(x, y)] === 3) { map[idx(x, y)] = 2; corners++; }
+  }
+
+  // 4. 出生点周围清成空地/走廊，别一出生就被围
+  const spawns = [[2, H - 2], [W - 3, H - 2]];
+  for (const [sx, sy] of spawns) {
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        if (inb(sx + dx, sy + dy)) map[idx(sx + dx, sy + dy)] = 3;
+      }
+  }
+  return spawns;
+}
+
+/* ============================================================
+   寻路（Dijkstra，带进入成本）
+   ============================================================ */
+function findPath(sx, sy, tx, ty) {
+  const dist = new Array(W * H).fill(Infinity);
+  const prev = new Array(W * H).fill(-1);
+  const s = idx(sx, sy), t = idx(tx, ty);
+  dist[s] = 0;
+  const frontier = [s];
+
+  while (frontier.length) {
+    frontier.sort((a, b) => dist[b] - dist[a]);
+    const cur = frontier.pop();
+    if (cur === t) break;
+    const cx = cur % W, cy = (cur - cx) / W;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      if (!inb(nx, ny)) continue;
+      const nd = dist[cur] + KIND[map[idx(nx, ny)]].cost;
+      if (nd < dist[idx(nx, ny)]) {
+        dist[idx(nx, ny)] = nd;
+        prev[idx(nx, ny)] = cur;
+        frontier.push(idx(nx, ny));
+      }
+    }
+  }
+
+  if (!isFinite(dist[t])) return null;
+  const path = [];
+  let cur = t;
+  while (cur !== -1 && cur !== s) {
+    path.push([cur % W, Math.floor(cur / W)]);
+    cur = prev[cur];
+  }
+  return { path: path.reverse(), cost: dist[t] };
+}
+
+/* ============================================================
+   视野计算
+   ============================================================ */
+function visionSet(x, y, r) {
+  const set = new Set();
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (!inb(nx, ny)) continue;
+      if (dx * dx + dy * dy <= r * r + r * 0.6) set.add(idx(nx, ny));
+    }
+  }
+  return set;
+}
+
+/* ============================================================
+   初始化一局
+   ============================================================ */
+function newGame() {
+  const spawns = genMap();
+  alertLevel = 0;
+  turn = 1;
+  selected = 0;
+  ghostPath = null;
+  flash = null;
+
+  agents = [
+    { name:'幽灵', x:spawns[0][0], y:spawns[0][1], ap:AGENT_AP, color:'#4ee1a0', alive:true },
+    { name:'先知', x:spawns[1][0], y:spawns[1][1], ap:AGENT_AP, color:'#ffb347', alive:true },
+  ];
+
+  // 目标点：地图上半区随机
+  let ox, oy, g = 0;
+  do {
+    ox = 3 + rnd(W - 6);
+    oy = 1 + rnd((H >> 1) - 1);
+    g++;
+  } while (g < 100 && map[idx(ox, oy)] === 1); // 别刷在杂物格里
+  objective = { x:ox, y:oy };
+
+  // 敌人：3 个巡逻兵
+  enemies = [];
+  for (let i = 0; i < 3; i++) {
+    let ex, ey, gg = 0;
+    do {
+      ex = 3 + rnd(W - 6);
+      ey = 2 + rnd(H - 5);
+      gg++;
+    } while (gg < 100 && (
+      (Math.abs(ex - spawns[0][0]) < 4 && Math.abs(ey - spawns[0][1]) < 4) ||
+      map[idx(ex, ey)] === 1
+    ));
+    enemies.push({
+      x:ex, y:ey, view:4, color:'#ff5d5d',
+      // 巡逻路线：当前点 + 随机远点
+      wx: 3 + rnd(W - 6), wy: 2 + rnd(H - 5),
+    });
+  }
+
+  log(`新一轮行动开始。目标点：<b>${coord(objective)}</b>`, true);
+  render();
+  updateHUD();
+}
+
+const coord = p => String.fromCharCode(65 + p.x) + (p.y + 1);
+
+/* ============================================================
+   绘制
+   ============================================================ */
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // 1. 地形
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      drawTerrainCell(x, y, map[idx(x, y)]);
+    }
+  }
+
+  // 2. 敌人视野（红）
+  for (const e of enemies) {
+    for (const i of visionSet(e.x, e.y, e.view)) {
+      const cx = i % W, cy = Math.floor(i / W);
+      ctx.fillStyle = 'rgba(255,93,93,0.10)';
+      ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
+    }
+  }
+
+  // 3. 玩家视野（青）
+  for (const a of agents) {
+    if (!a.alive) continue;
+    for (const i of visionSet(a.x, a.y, VIEW_AGENT)) {
+      const cx = i % W, cy = Math.floor(i / W);
+      ctx.fillStyle = 'rgba(120,200,255,0.07)';
+      ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
+    }
+  }
+
+  // 4. 目标点
+  drawObjective();
+
+  // 5. 路径预览
+  if (ghostPath) {
+    for (const [px, py] of ghostPath) {
+      ctx.fillStyle = 'rgba(78,225,160,0.35)';
+      ctx.fillRect(px * CELL + 13, py * CELL + 13, 10, 10);
+    }
+  }
+
+  // 6. 敌人
+  for (const e of enemies) drawUnit(e, '#ff5d5d', 1);
+
+  // 7. 玩家
+  agents.forEach((a, i) => {
+    if (a.alive) drawUnit(a, a.color, i === selected ? 1.25 : 1);
+  });
+
+  // 8. 选中光标
+  const sel = agents[selected];
+  if (sel && sel.alive) {
+    ctx.strokeStyle = sel.color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sel.x * CELL + 2, sel.y * CELL + 2, CELL - 4, CELL - 4);
+  }
+
+  // 9. 提示文字
+  if (flash) {
+    ctx.fillStyle = 'rgba(8,11,16,0.88)';
+    ctx.fillRect(0, canvas.height / 2 - 26, canvas.width, 52);
+    ctx.fillStyle = '#ffb347';
+    ctx.font = 'bold 20px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(flash.text, canvas.width / 2, canvas.height / 2);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+}
+
+function drawTerrainCell(x, y, t) {
+  const px = x * CELL, py = y * CELL;
+  const kind = KIND[t];
+  ctx.fillStyle = kind.color;
+  ctx.fillRect(px, py, CELL, CELL);
+
+  const n = hash(x, y);
+
+  if (kind.key === 'office') {
+    // 杂物：几个像素点
+    ctx.fillStyle = '#1d2a38';
+    ctx.fillRect(px + 6, py + 8, 8, 6);
+    ctx.fillRect(px + 20, py + 18, 9, 7);
+    ctx.fillStyle = '#3c5268';
+    ctx.fillRect(px + 6, py + 8, 8, 2);
+  } else if (kind.key === 'corner') {
+    // 拐角掩体：内凹方块
+    ctx.fillStyle = '#1b2836';
+    ctx.fillRect(px + 4, py + 4, CELL - 8, CELL - 8);
+    ctx.fillStyle = '#42586f';
+    ctx.fillRect(px + 4, py + 4, CELL - 8, 3);
+  } else if (kind.key === 'corridor') {
+    // 走廊：地砖缝
+    ctx.fillStyle = 'rgba(90,125,160,0.18)';
+    ctx.fillRect(px, py + CELL / 2 - 1, CELL, 1);
+  } else {
+    // 空地：细碎噪点
+    if (n > 0.82) {
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(px + Math.floor(n * 20), py + Math.floor((n * 7919) % 20), 3, 3);
+    }
+  }
+
+  // 格线
+  ctx.strokeStyle = 'rgba(31,44,61,0.85)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(px + 0.5, py + 0.5, CELL - 1, CELL - 1);
+}
+
+function drawObjective() {
+  const px = objective.x * CELL, py = objective.y * CELL;
+  ctx.fillStyle = 'rgba(255,214,102,0.16)';
+  ctx.fillRect(px, py, CELL, CELL);
+  ctx.strokeStyle = '#ffd666';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(px + 4, py + 4, CELL - 8, CELL - 8);
+  // 中央小锁
+  ctx.fillStyle = '#ffd666';
+  ctx.fillRect(px + CELL / 2 - 5, py + CELL / 2 - 1, 10, 8);
+  ctx.fillStyle = '#0a0f16';
+  ctx.fillRect(px + CELL / 2 - 1, py + CELL / 2 + 2, 2, 3);
+}
+
+function drawUnit(u, color, scale) {
+  const s = Math.floor(CELL * 0.62 * scale);
+  const px = u.x * CELL + (CELL - s) / 2;
+  const py = u.y * CELL + (CELL - s) / 2;
+  ctx.fillStyle = '#070a0e';
+  ctx.fillRect(px - 2, py - 2, s + 4, s + 4);
+  ctx.fillStyle = color;
+  ctx.fillRect(px, py, s, s);
+  // 像素高光
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillRect(px + 2, py + 2, s - 4, 3);
+  ctx.fillStyle = '#070a0e';
+  ctx.fillRect(px + 4, py + s - 8, s - 8, 3);
+}
+
+/* ============================================================
+   HUD
+   ============================================================ */
+function updateHUD() {
+  document.getElementById('apA').textContent = 'AP ' + agents[0].ap;
+  document.getElementById('apB').textContent = 'AP ' + agents[1].ap;
+  document.getElementById('alertVal').textContent = alertLevel + ' / ' + ALERT_MAX;
+  document.getElementById('turnVal').textContent = turn;
+  document.getElementById('cardA').classList.toggle('active', selected === 0);
+  document.getElementById('cardB').classList.toggle('active', selected === 1);
+}
+
+function log(msg, keep) {
+  const el = document.getElementById('log');
+  if (keep) el.innerHTML = '';
+  el.innerHTML = `<b>▸</b> ${msg}<br>` + el.innerHTML;
+  const lines = el.innerHTML.split('<br>');
+  if (lines.length > 3) el.innerHTML = lines.slice(0, 3).join('<br>');
+}
+
+function toast(text) {
+  flash = { text };
+  render();
+  setTimeout(() => { flash = null; render(); }, 900);
+}
+
+/* ============================================================
+   交互：点击移动
+   ============================================================ */
+function cellFromEvent(ev) {
+  const r = canvas.getBoundingClientRect();
+  const sx = canvas.width / r.width;
+  const sy = canvas.height / r.height;
+  const x = Math.floor((ev.clientX - r.left) * sx / CELL);
+  const y = Math.floor((ev.clientY - r.top) * sy / CELL);
+  return inb(x, y) ? { x, y } : null;
+}
+
+canvas.addEventListener('click', ev => {
+  const c = cellFromEvent(ev);
+  if (!c) return;
+
+  // 点到棋子：切换选择
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
+    if (a.alive && a.x === c.x && a.y === c.y) {
+      selected = i;
+      ghostPath = null;
+      updateHUD(); render();
+      return;
+    }
+  }
+
+  const a = agents[selected];
+  if (!a || !a.alive) return;
+
+  const res = findPath(a.x, a.y, c.x, c.y);
+  if (!res) { toast('无法抵达'); return; }
+  if (res.cost > a.ap) { toast(`AP 不足（需要 ${res.cost}，剩余 ${a.ap}）`); return; }
+
+  a.x = c.x; a.y = c.y;
+  a.ap -= res.cost;
+  ghostPath = null;
+  log(`${a.name} 移动至 <b>${coord(c)}</b>，消耗 ${res.cost} AP`);
+  checkObjective();
+  updateHUD(); render();
+});
+
+// 悬停显示路径预览
+canvas.addEventListener('mousemove', ev => {
+  const c = cellFromEvent(ev);
+  const a = agents[selected];
+  if (!c || !a || !a.alive) { ghostPath = null; render(); return; }
+  const res = findPath(a.x, a.y, c.x, c.y);
+  ghostPath = (res && res.cost <= a.ap) ? res.path : null;
+  render();
+});
+
+/* ============================================================
+   回合结算
+   ============================================================ */
+function endTurn() {
+  if (alertLevel >= ALERT_MAX) return;
+
+  // 敌人巡逻一步
+  for (const e of enemies) {
+    const res = findPath(e.x, e.y, e.wx, e.wy);
+    if (res && res.path.length) {
+      const [nx, ny] = res.path[0];
+      e.x = nx; e.y = ny;
+    }
+    // 到达巡逻点就换一个新点
+    if (e.x === e.wx && e.y === e.wy) {
+      e.wx = 3 + rnd(W - 6);
+      e.wy = 2 + rnd(H - 5);
+    }
+  }
+
+  // 检测暴露
+  let exposed = [];
+  for (const e of enemies) {
+    const vis = visionSet(e.x, e.y, e.view);
+    for (const a of agents) {
+      if (a.alive && vis.has(idx(a.x, a.y))) exposed.push(a.name);
+    }
+  }
+  exposed = [...new Set(exposed)];
+
+  if (exposed.length) {
+    alertLevel = Math.min(ALERT_MAX, alertLevel + exposed.length);
+    log(`<b>⚠ 暴露</b>：${exposed.join('、')} 被敌人发现，警戒 +${exposed.length}`);
+  } else {
+    log('回合结算：未暴露');
+  }
+
+  // 补 AP
+  for (const a of agents) if (a.alive) a.ap = AGENT_AP;
+
+  turn++;
+  checkObjective();
+
+  if (alertLevel >= ALERT_MAX) {
+    toast('警报拉满 · 行动失败');
+    log('<b>✖ 警报拉满</b>，任务失败。按 R 重开。');
+  }
+
+  updateHUD(); render();
+}
+
+function checkObjective() {
+  const done = agents.every(a => a.alive && a.x === objective.x && a.y === objective.y);
+  if (done) {
+    toast('任务完成 · 撤离成功');
+    log('<b>✔ 任务完成</b>：全员抵达目标点。');
+  }
+}
+
+/* ============================================================
+   键盘
+   ============================================================ */
+document.addEventListener('keydown', ev => {
+  if (ev.code === 'Space') { ev.preventDefault(); endTurn(); }
+  if (ev.key === 'r' || ev.key === 'R') { newGame(); }
+  if (ev.key === 'Tab') {
+    ev.preventDefault();
+    selected = (selected + 1) % agents.length;
+    ghostPath = null;
+    updateHUD(); render();
+  }
+});
+
+document.getElementById('endTurn').addEventListener('click', endTurn);
+document.getElementById('newMap').addEventListener('click', newGame);
+
+/* ---------------- 启动 ---------------- */
+newGame();
+</script>
+</body>
+</html>
