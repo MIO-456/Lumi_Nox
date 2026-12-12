@@ -11,11 +11,12 @@ let lastFeedSignature = '';
 let lastModelSignature = '';
 let wasDisconnected = false;
 let capabilities = {gomoku: false};
+let activities = [{id: 'gomoku', name: '五子棋', roles_required: 2}];
 const $ = id => document.getElementById(id);
 const phaseNames = {idle: '尚未开始', starting: '正在连接', ready: '等待输入', generating: '正在思考', synthesizing: '待播', playing: '正在播放', stopping: '正在停止', cancelling: '已打断'};
 const outcomeNames = {complete: '已播完', simulated: '演示完成', cancelled: '已取消', failed: '失败'};
 const programPhaseNames = {idle: '尚未开始', preparing: '准备中', starting: '正在启动', opening: '开场中', chat: '聊天中', activity: '活动进行中', finalizing: '整场结算中', running: '运行中', ready: '运行中', transitioning: '正在切换', stopping: '正在清理', ending: '正在收尾', finished: '节目已结束', stopped: '已停止', failed: '运行失败', blocked: '等待清理', cleanup_failed: '清理未完成'};
-const stageKinds = [['opening', '开场'], ['chat', '聊天'], ['activity', '五子棋'], ['ending', '收尾']];
+const stageKinds = [['opening', '开场'], ['chat', '聊天'], ['activity', '游戏'], ['ending', '收尾']];
 const terminalPhases = new Set(['complete', 'simulated', 'cancelled', 'failed']);
 
 function api(path, data) {
@@ -114,7 +115,20 @@ function renderProgramEditor() {
   (program.stages || []).forEach((stage, index) => {
     const card = document.createElement('article'); card.className = 'stage'; card.dataset.index = String(index); const number = document.createElement('span'); number.className = 'stage-number'; number.textContent = String(index + 1).padStart(2, '0'); card.append(number);
     const content = document.createElement('div'); content.className = 'stage-content'; const row = document.createElement('div'); row.className = 'stage-fields'; field(row, '环节名称', stage.title, value => stage.title = value); selectField(row, '类型', stage.kind, stageKinds, value => { stage.kind = value; if (value === 'activity') stage.activity = 'gomoku'; else delete stage.activity; renderProgramEditor(); }); const duration = field(row, '时长（秒）', stage.duration, value => stage.duration = value, 'number'); duration.min = '1'; duration.max = '86400'; duration.step = '1'; content.append(row);
-    if (stage.kind !== 'activity') { const details = document.createElement('details'); details.className = 'stage-prompt'; const summary = document.createElement('summary'); summary.textContent = '本环节提示'; details.append(summary); field(details, '告诉角色这段要聊什么', stage.prompt || '', value => stage.prompt = value, 'textarea'); content.append(details); }
+    if (stage.kind === 'activity') {
+      const options = activities.map(({id, name}) => [id, name]);
+      selectField(row, '游戏玩法', stage.activity, options, value => {
+        stage.activity = value;
+        stage.title = activities.find(item => item.id === value)?.name || stage.title;
+        delete stage.controller;
+        renderProgramEditor();
+      });
+      if (activities.find(item => item.id === stage.activity)?.roles_required === 1) {
+        const actors = configuration.roles.filter(role => role.enabled).map(role => [role.name, role.name]);
+        selectField(row, '操作角色', stage.controller || '', [['', '首位已启用角色'], ...actors],
+          value => { if (value) stage.controller = value; else delete stage.controller; });
+      }
+    } else { delete stage.controller; const details = document.createElement('details'); details.className = 'stage-prompt'; const summary = document.createElement('summary'); summary.textContent = '本环节提示'; details.append(summary); field(details, '告诉角色这段要聊什么', stage.prompt || '', value => stage.prompt = value, 'textarea'); content.append(details); }
     const actions = document.createElement('div'); actions.className = 'stage-actions'; [['上移', -1], ['下移', 1]].forEach(([label, offset]) => { const item = button(actions, label, () => { const other = index + offset; if (other < 0 || other >= program.stages.length) return; [program.stages[index], program.stages[other]] = [program.stages[other], program.stages[index]]; renderProgramEditor(); markDirty(); }); item.disabled = index + offset < 0 || index + offset >= program.stages.length; }); const remove = button(actions, '删除', () => { program.stages.splice(index, 1); renderProgramEditor(); markDirty(); }); remove.setAttribute('aria-label', `删除第 ${index + 1} 个环节`); card.append(content, actions); $('stages').append(card);
   });
 }
@@ -253,4 +267,4 @@ $('demo-program').addEventListener('click', () => run(() => { if (!capabilities.
 [['next', '/api/next'], ['end', '/api/end'], ['stop', '/api/stop'], ['interrupt', '/api/interrupt']].forEach(([id, path]) => $(id).addEventListener('click', () => run(() => postControl(path).then(pollNow))));
 $('probe').addEventListener('click', () => run(() => api('/api/probe-chat', {}).then(pollNow))); $('preview').addEventListener('click', () => run(() => api('/api/preview', {speaker: $('preview-role').value}).then(pollNow))); $('composer').addEventListener('submit', event => { event.preventDefault(); run(() => send(false)); }); $('say').addEventListener('click', () => run(() => send(true))); $('event-filter').addEventListener('change', () => renderEvents(latest)); $('request-filter').addEventListener('change', () => renderEvents(latest)); $('failed-filter').addEventListener('change', () => renderEvents(latest)); $('export-debug').addEventListener('click', exportDebug);
 
-(async function boot() { renderInitialRoom(); try { [configuration, capabilities] = await Promise.all([api('/api/config'), api('/api/capabilities')]); renderConfig(); $('demo-program').disabled = !capabilities.gomoku; await pollNow(); } catch (error) { connected = false; notice(error.message || '无法读取本机控制台。', true); if (window.RoomView) window.RoomView.applyStatus({roles: [{name: '示例A'}, {name: '示例B'}], current_request: null, __connected: false}); } }());
+(async function boot() { renderInitialRoom(); try { let catalog; [configuration, capabilities, catalog] = await Promise.all([api('/api/config'), api('/api/capabilities'), api('/api/activities')]); activities = catalog.activities; renderConfig(); $('demo-program').disabled = !capabilities.gomoku; await pollNow(); } catch (error) { connected = false; notice(error.message || '无法读取本机控制台。', true); if (window.RoomView) window.RoomView.applyStatus({roles: [{name: '示例A'}, {name: '示例B'}], current_request: null, __connected: false}); } }());

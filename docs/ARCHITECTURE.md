@@ -75,7 +75,8 @@ and ready/active/stopped receipt checks. `public_host/program.py` performs the
 public I/O. A private production-director candidate delegates to the same core;
 its production deployment and real livestream verification are still pending.
 
-The first activity is the existing Gomoku rules and local move algorithms in
+New games can use the [game plugin protocol (中文)](GAME_PLUGINS.md) for one or two model-controlled seats and a browser view.
+The original activity uses the Gomoku rules and local move algorithms in
 `minigames/`, not LLM-driven play. Preparation makes the board available without
 moving; activation starts the game. Match results follow the director's clock,
 and result speech waits for exact request/task outcomes before moving on. A stop
@@ -160,9 +161,8 @@ not distributed in the repository.
 
 This repository contains the generic public host, its basic VTS adapter, the
 orchestration core, the realtime dual-AI engine, the
-voice (TTS) and hearing (ASR) layers, long-term memory, the programme console and
-runnable Gomoku, plus separate integrations for Buckshot Roulette, Terraria,
-Kingdom Rush, Wordle and Handle.
+voice (TTS) and hearing (ASR) layers, long-term memory, the programme console,
+Gomoku, game plugins and integrations for Buckshot Roulette, Terraria, Kingdom Rush, Wordle and Handle.
 
 Intentionally **not** included:
 

@@ -145,6 +145,11 @@ class Session:
     def submit_speech(self, text, speaker, *, scope=None, source="manual"):
         return self._submit("speech", text, speaker, scope, source)
 
+    def complete_game_decision(self, messages, cancel):
+        """Send an independent model request without touching speech or chat history."""
+        complete = getattr(self._chat, "complete_game_decision", self._chat.complete)
+        return complete(messages, cancel)
+
     def result(self, request_id, *, consume=False):
         """Exact terminal result, independent of the bounded display event log."""
         with self._lock:

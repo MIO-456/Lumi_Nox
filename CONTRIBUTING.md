@@ -8,6 +8,7 @@
 
 - **修复小问题、补测试或改文档**：可以直接提交 PR，说明问题、改法和验证结果。
 - **新游戏、新节目或较大改动**：先开 [功能建议 Issue](https://github.com/MIO-456/Lumi_Nox/issues/new?template=feature_request.yml)，说明价值、第一版交付和需要的接口，和维护者确定范围后再实施。
+- **游戏插件**：沿用[游戏插件 v1 与统一验收命令](docs/GAME_PLUGINS.md)。提交时附上真实模型自主操作到结算或约定目标的证据。
 - **遇到问题**：提交 [Bug 报告](https://github.com/MIO-456/Lumi_Nox/issues/new?template=bug_report.yml)，附版本、环境、复现步骤以及预期和实际结果。
 - **想做教程或帮助测试**：可以分享公开模块的运行记录、教程或独立演示链接；先说清对应版本和适用环境。
 

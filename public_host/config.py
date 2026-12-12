@@ -155,10 +155,23 @@ def validate_program(program, *, roles=None):
         if kind not in ("opening", "chat", "activity", "ending"):
             raise ProviderError("节目类型仅支持开场、聊天、活动和结束。")
         if kind == "activity":
-            if stage.get("activity") != "gomoku":
-                raise ProviderError("当前可运行的活动为五子棋。")
-            if roles is not None and len(roles) != 2:
-                raise ProviderError("五子棋需要启用两个不同角色，请在角色配置中启用第二位角色。")
+            activity = stage.get("activity")
+            if activity == "gomoku":
+                if roles is not None and len(roles) != 2:
+                    raise ProviderError("五子棋需要启用两个不同角色，请在角色配置中启用第二位角色。")
+            else:
+                from minigames.plugins.catalog import discover
+
+                entry = discover().get(activity) if isinstance(activity, str) else None
+                if entry is None:
+                    raise ProviderError("节目单里的游戏插件不可用。")
+                if roles is not None and len(roles) < len(entry.mode.seats):
+                    raise ProviderError(f"{entry.name}需要启用 {len(entry.mode.seats)} 位角色。")
+                controller = stage.get("controller")
+                names = [role["name"] if isinstance(role, dict) else role for role in (roles or ())]
+                if controller and (len(entry.mode.seats) != 1 or not isinstance(controller, str)
+                        or roles is not None and controller not in names):
+                    raise ProviderError("单人游戏操作者必须是本场已启用的角色。")
         else:
             _text(stage.get("prompt", ""), "环节提示", 12000, blank=False)
     if stages[0]["kind"] != "opening" or stages[-1]["kind"] != "ending":
