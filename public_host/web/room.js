@@ -47,7 +47,13 @@
     const score = create('div', 'board-score');
     body.append(board, score);
     wrap.append(header, body);
-    return {wrap, header, board, score, stateLabel: header.querySelector('.board-state')};
+    const frame = create('iframe', 'plugin-game-frame');
+    frame.title = '游戏画面';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.style.cssText = 'width:100%; aspect-ratio:16/10; border:0';
+    frame.hidden = true;
+    wrap.append(frame);
+    return {wrap, header, board, score, frame, body, stateLabel: header.querySelector('.board-state')};
   }
 
   function drawBoard(canvas, state) {
@@ -90,6 +96,27 @@
     const names = Object.keys(state.scores || {});
     const phase = program && program.phase;
     const boardPhase = new Set(['activity', 'finalizing', 'transitioning']).has(phase);
+    const plugin = activity?.game_id?.startsWith('plugin_');
+    view.body.style.display = plugin ? 'none' : '';
+    view.frame.hidden = true;
+    if (plugin) {
+      view.header.querySelector('.board-title').textContent = program?.stage?.title || '游戏画面';
+      const target = activity.url && new URL(activity.url, location.origin);
+      const active = boardPhase && activity.running && activity.platform_running &&
+          target && target.protocol === 'http:' && target.origin !== location.origin &&
+          ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname);
+      if (active) {
+        view.frame.hidden = false;
+        if (view.frame.getAttribute('src') !== activity.url) view.frame.src = activity.url;
+      } else {
+        view.frame.removeAttribute('src');
+      }
+      view.wrap.hidden = !active;
+      view.stateLabel.textContent = activity.result?.summary || '对局进行中';
+      return;
+    }
+    view.frame.removeAttribute('src');
+    view.header.querySelector('.board-title').textContent = '五子棋对决';
     const visible = !!(activity && boardPhase && (activity.running || activity.phase === 'active' || activity.state || activity.result));
     view.wrap.hidden = !visible;
     view.stateLabel.textContent = activity && activity.running ? (state.actor ? `${state.actor} 落子` : '对局进行中') : (state.status === 'match_over' || state.match_result ? '对局结算' : '等待棋盘');

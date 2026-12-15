@@ -100,10 +100,18 @@ class CompatibleChat:
         self.config = dict(config)
 
     def complete(self, messages: list[dict], cancel: Event) -> str:
+        return self._complete(messages, cancel, self.config.get("max_tokens", 256))
+
+    def complete_game_decision(self, messages: list[dict], cancel: Event) -> str:
+        from minigames.plugins.model import GAME_DECISION_TOKENS
+
+        return self._complete(messages, cancel, max(GAME_DECISION_TOKENS, self.config.get("max_tokens", 256)))
+
+    def _complete(self, messages: list[dict], cancel: Event, tokens: int) -> str:
         payload = {"model": self.config["model"], "messages": messages, "stream": False}
         field = self.config.get("token_limit_field", "max_tokens")
         if field:
-            payload[field] = self.config.get("max_tokens", 256)
+            payload[field] = tokens
         raw = post_json(self.config, "/chat/completions", payload, cancel)
         try:
             text = json.loads(raw)["choices"][0]["message"]["content"]

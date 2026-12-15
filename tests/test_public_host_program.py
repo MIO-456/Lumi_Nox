@@ -135,6 +135,22 @@ class PublicProgramTests(unittest.TestCase):
         self.assertEqual(activities[0].calls, ["prepare", "activate", "stop", "close"])
         self.assertGreaterEqual(len(services.calls), 4)
 
+    def test_game_plugin_finishes_with_both_seats_and_exposes_only_public_facts(self):
+        config = short_config()
+        stage = config["program"]["stages"][2]
+        stage.update(activity="plugin_mail_relay__coop", title="合作送信", duration=15)
+        program, _, services, activities = self.start_program(config=config)
+        result = self.wait(lambda: program.snapshot()["activity"].get("result"), timeout=8)
+        self.assertEqual(result["outcome"], "win")
+        activity = program.snapshot()["activity"]
+        self.assertEqual(activity["executed"], {"scout": 5, "partner": 5})
+        self.assertNotIn("我的状态", str(activity))
+        self.wait(lambda: any(result["summary"] in str(call) for call in services.calls))
+        program.next()
+        self.wait(lambda: program.snapshot()["stage_index"] >= 3)
+        self.assertEqual(program.snapshot()["activity"]["phase"], "closed")
+        self.assertFalse(activities)
+
     def test_auto_chat_has_only_one_inflight_and_stop_waits_for_real_worker(self):
         config, services = short_config(), Services()
         config["program"]["stages"][1]["duration"] = 30

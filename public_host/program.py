@@ -14,6 +14,9 @@ from core.program import (TransitionHooks, activation_accepted, clock_snapshot,
                           finish_program, next_decision, preparation_accepted,
                           run_transition, stop_confirmed, tick_decision)
 from core.state_machine import State
+from minigames.plugins.activity import PluginActivity
+from minigames.plugins.catalog import discover
+from minigames.plugins.model import offline_choice
 from public_host.config import validate_program
 from public_host.providers import Cancelled, ProviderError
 
@@ -23,7 +26,11 @@ def activity_catalog():
     return [{"id": "gomoku", "name": "五子棋", "roles_required": 2,
              "available": available,
              "unavailable_reason": "" if available else "请安装 requirements-host.txt 中的 aiohttp。",
-             "description": "两个角色自动对弈，使用独立本机网页。需要 aiohttp。"}]
+             "description": "两个角色自动对弈，使用独立本机网页。需要 aiohttp。"}] + [
+        {"id": entry.id, "name": entry.name, "roles_required": len(entry.mode.seats),
+         "available": True, "description": "按游戏席位运行通用 Agent"}
+        for entry in discover().values()
+    ]
 
 
 def make_activity(bus, roles, port):
@@ -54,6 +61,7 @@ class Program:
         self._stop = threading.Event()
         self._thread = None
         self._activity = None
+        self._activity_id = None
         self._activity_live = False
         self._scope = None
         self._index = -1
@@ -72,6 +80,8 @@ class Program:
         self._instruction_callback = None
         self._finalized = False
         self._final_result = None
+        self._plugin_latest = None
+        self._plugin_seen = None
 
     def start(self):
         with self._lock:
@@ -168,10 +178,12 @@ class Program:
                 self._check()
                 self._drain_instructions()
                 self._poll_results()
+                self._drain_plugin_facts()
                 if self._activity_live:
                     clock = self._clock()
                     self.bus.publish("segment_clock", clock, source="public_program")
-                    if not self._finalized and clock["remaining_sec"] is not None and clock["remaining_sec"] <= 10:
+                    if (self._activity_id == "gomoku" and not self._finalized
+                            and clock["remaining_sec"] is not None and clock["remaining_sec"] <= 10):
                         self._finalize_activity()
                 try:
                     command = self._commands.get_nowait()
@@ -226,8 +238,10 @@ class Program:
         if self._activity_live:
             receipt = self._activity.stop(reason="stage_finished")
             if not stop_confirmed(receipt, "closed"):
-                raise ProviderError("五子棋尚未确认停止，不能进入下一环节。")
+                raise ProviderError("游戏尚未确认停止，不能进入下一环节。")
             self._activity_live = False
+        with self._lock:
+            self._plugin_latest = self._plugin_seen = None
         # A cancelled provider may still be returning. No new stage can speak
         # until the single speech owner has acknowledged its old work.
         while True:
@@ -239,7 +253,7 @@ class Program:
 
     def _finalize_activity(self):
         """Freeze the same timed match as production, then speak its real score."""
-        if not self._activity_live or self._finalized:
+        if not self._activity_live or self._finalized or self._activity_id != "gomoku":
             return
         self._check()
         with self._lock:
@@ -301,12 +315,25 @@ class Program:
 
         def prepare():
             if stage["kind"] == "activity":
+                game_id = stage["activity"]
+                if self._activity is not None and (game_id != self._activity_id or game_id != "gomoku"):
+                    self._activity.close()
+                    self._activity = None
                 if self._activity is None:
-                    self._activity = self._activity_factory(self.bus, self.roles,
-                                                            self.settings.get("gomoku_port", 8791))
+                    if game_id == "gomoku":
+                        self._activity = self._activity_factory(self.bus, self.roles,
+                                                                self.settings.get("gomoku_port", 8791))
+                    else:
+                        self._activity = PluginActivity(
+                            discover()[game_id], self.roles, offline_choice if self.config["mode"] == "demo"
+                            else self.session.complete_game_decision,
+                            controller=stage.get("controller"),
+                            on_update=lambda status: self._record_plugin_update(new_scope, status),
+                        )
+                self._activity_id = game_id
                 receipt = self._activity.prepare(cancel_event=self._stop)
                 if not preparation_accepted(receipt) or receipt.get("status") != "ready":
-                    raise ProviderError("五子棋没有完成准备。")
+                    raise ProviderError("游戏没有完成准备。")
 
         def commit():
             with self._lock:
@@ -325,9 +352,12 @@ class Program:
                 self.bus.subscribe("director_instruction", callback)
                 # Mark owned before activation: a failed activation still needs cleanup.
                 self._activity_live = True
-                receipt = self._activity.activate(cancel_event=self._stop)
+                if self._activity_id == "gomoku":
+                    receipt = self._activity.activate(cancel_event=self._stop)
+                else:
+                    receipt = self._activity.activate(cancel_event=self._stop, defer_decisions=True)
                 if not activation_accepted(receipt):
-                    raise ProviderError("五子棋没有确认开始运行。")
+                    raise ProviderError("游戏没有确认开始运行。")
                 self.bus.publish("segment_clock", self._clock(), source="public_program")
 
         def complete():
@@ -341,6 +371,8 @@ class Program:
                 self.state_machine.transition_to(target_state, metadata=metadata)
             with self._lock:
                 self._phase = stage["kind"]
+            if stage["kind"] == "activity" and self._activity_id != "gomoku":
+                self._activity.begin()
             self._next_auto = time.monotonic()
             if stage["kind"] in ("opening", "ending"):
                 self._stage_request = self.session.submit_text(stage["prompt"], scope=new_scope,
@@ -360,6 +392,38 @@ class Program:
                     failed=failed, current=current))
         if not result:
             raise Cancelled()
+
+    def _record_plugin_update(self, scope, status):
+        with self._lock:
+            if scope == self._scope and not self._stop.is_set():
+                self._plugin_latest = status
+
+    def _drain_plugin_facts(self):
+        with self._lock:
+            status = self._plugin_latest
+            scope = self._scope
+        if self._phase != "activity" or self._speech or not status:
+            return
+        facts, result = status["facts"], status["result"]
+        if result:
+            speaker, text, marker = None, result["summary"], "result"
+        elif facts:
+            fact = facts[-1]
+            speaker, text, marker = fact["speaker"], fact["text"], fact["sequence"]
+        else:
+            return
+        if self._plugin_seen == marker:
+            return
+        snapshot = self.session.snapshot()
+        if snapshot["phase"] != "ready" or snapshot["queue_size"]:
+            return
+        self._plugin_seen = marker
+        subject = f"{speaker} " if speaker else ""
+        request = self.session.submit_text(
+            f"游戏里刚发生的事\n{subject}{text}\n用你自己的口气说一句反应。",
+            speaker, scope=scope, source="activity",
+        )
+        self._speech[request] = scope
 
     def _drain_instructions(self):
         while True:
@@ -426,7 +490,7 @@ class Program:
                 if self._activity_live:
                     receipt = self._activity.stop(reason="program_stopped")
                     if not stop_confirmed(receipt, "closed"):
-                        raise ProviderError("五子棋仍在清理，停止尚未完成。")
+                        raise ProviderError("游戏仍在清理，停止尚未完成。")
                     self._activity_live = False
                 self._activity.close()
             return True

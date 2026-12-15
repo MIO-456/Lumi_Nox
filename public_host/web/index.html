@@ -47,7 +47,7 @@
       </section>
 
       <section class="panel program-panel" aria-labelledby="program-title">
-        <div class="panel-heading"><div><span class="eyebrow">PROGRAM</span><h2 id="program-title">节目状态</h2></div><a id="activity-link" class="activity-link" target="_blank" rel="noopener" hidden>打开棋盘 ↗</a></div>
+        <div class="panel-heading"><div><span class="eyebrow">PROGRAM</span><h2 id="program-title">节目状态</h2></div><a id="activity-link" class="activity-link" target="_blank" rel="noopener" hidden>打开游戏画面 ↗</a></div>
         <div class="program-now"><div><span id="stage-label" class="muted">当前环节</span><strong id="stage-name">示例舞台</strong></div><span id="program-countdown" class="countdown">—</span></div>
         <div class="program-steps" id="program-steps" aria-label="节目进度"></div>
         <div class="signal-row"><span class="signal-label">输出电平</span><span class="audio-meter"><i id="audio-meter-fill"></i></span><span id="audio-level" class="signal-value">静音</span></div>
@@ -61,7 +61,7 @@
       <fieldset id="configuration"><legend class="sr-only">直播间配置</legend>
         <div id="service-panel" role="tabpanel" aria-labelledby="service-tab"><div id="services" class="service-grid"></div><div class="device-block"><div class="subheading"><h3>音频输出</h3><span class="muted">真实语音可选</span></div><label class="field">播放设备<select id="device"><option value="">系统默认设备</option></select></label><button id="devices" type="button" class="quiet">刷新设备列表</button><p class="hint">虚拟声卡可以交给 OBS 采集。示例舞台始终无声。</p></div><div class="check-block"><div class="subheading"><h3>连通性检查</h3><span class="muted">停止会话后使用</span></div><div class="check-actions"><button id="probe">测试聊天连接</button><select id="preview-role" aria-label="试听角色"></select><button id="preview">试听声音</button></div><p id="check-result" class="hint">保存真实服务配置后可进行检查。</p><div id="model-results"></div></div></div>
         <div id="roles-panel" role="tabpanel" aria-labelledby="roles-tab" hidden><div id="roles" class="roles-grid"></div><p class="hint">角色名、系统提示、音色与 VTS 连接只保存在本机。宿主不附带模型或皮套资产。</p></div>
-        <div id="program-panel-settings" role="tabpanel" aria-labelledby="program-tab" hidden><div id="program-configuration"><div id="program-editor"><div id="stages" class="stages"></div><div class="program-edit-actions"><button id="add-stage" type="button">＋ 添加环节</button><label class="inline-field">自动聊天间隔 <input id="auto-chat-interval" type="number" min="1" max="600" step="1"> 秒</label></div><details class="advanced-fields"><summary>棋盘网页设置</summary><label class="inline-field">本机端口 <input id="gomoku-port" type="number" min="1024" max="65535" step="1"></label><p class="hint">完整节目需要两个启用角色和 aiohttp。无依赖时体验聊天仍可用。</p></details></div></div></div>
+        <div id="program-panel-settings" role="tabpanel" aria-labelledby="program-tab" hidden><div id="program-configuration"><div id="program-editor"><div id="stages" class="stages"></div><div class="program-edit-actions"><button id="add-stage" type="button">＋ 添加环节</button><label class="inline-field">自动聊天间隔 <input id="auto-chat-interval" type="number" min="1" max="600" step="1"> 秒</label></div><details class="advanced-fields"><summary>棋盘网页设置</summary><label class="inline-field">本机端口 <input id="gomoku-port" type="number" min="1024" max="65535" step="1"></label><p class="hint">五子棋需要两个启用角色和 aiohttp。</p></details></div></div></div>
       </fieldset>
     </div></details></section>
 

@@ -70,6 +70,15 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("max_tokens", payload)
         self.assertEqual(authorization, "Bearer unit-test-key")
 
+    def test_game_decision_can_allow_more_tokens_than_speech(self):
+        self.config.update(token_limit_field="max_completion_tokens", max_tokens=32)
+        chat = CompatibleChat(self.config)
+        self.server.body = json.dumps({"choices": [{"message": {"content": '{"action":"ready"}'}}]}).encode()
+        self.assertEqual(chat.complete_game_decision([], threading.Event()), '{"action":"ready"}')
+        self.assertGreaterEqual(self.server.requests[0][1]["max_completion_tokens"], 512)
+        chat.complete([], threading.Event())
+        self.assertEqual(self.server.requests[1][1]["max_completion_tokens"], 32)
+
     def test_speech_requests_wav_and_checks_real_frames(self):
         self.server.body = wav_bytes()
         clip = CompatibleSpeech(self.config).synthesize("hi", "user-voice", threading.Event())

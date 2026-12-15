@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>值班信箱</title>
+<style>
+:root { color-scheme: dark; font-family: Inter, "Microsoft YaHei", system-ui, sans-serif; }
+body { margin: 0; color: #eef5f5; background: #0b161b; min-height: 100vh; display: grid; place-items: center; }
+main { width: min(90vw, 850px); }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+h1 { font-size: clamp(2rem, 7vw, 4rem); margin: .5em 0; letter-spacing: .03em; }
+#progress { color: #a5bec4; }
+#map { padding: clamp(1rem, 3vw, 2rem); border: 1px solid #3b5960; border-radius: 1rem; background: #152931; }
+#places, .lane { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; text-align: center; }
+#places { color: #a5bec4; border-bottom: 1px solid #3b5960; padding-bottom: .65rem; }
+.lane { margin-top: 1rem; }
+.cell { min-height: 3rem; border-radius: .6rem; background: #0d1d24; display: grid; place-items: center; }
+.pawn { padding: .45rem .75rem; border-radius: .45rem; background: #18574e; color: #d5fbef; }
+.lane + .lane .pawn { background: #58462c; color: #ffe5b0; }
+#result { color: #a0edda; min-height: 1.5em; }
+</style>
+<main aria-label="游戏画面">
+  <header><h1>值班信箱</h1><p id="progress"></p></header>
+  <section id="map">
+    <div id="places"><span>信箱</span><span>桌边</span></div>
+    <div id="players"></div>
+  </section>
+  <p id="result" role="status" aria-live="polite"></p>
+</main>
+<script>
+const progress = document.querySelector('#progress');
+const players = document.querySelector('#players');
+const result = document.querySelector('#result');
+const labels = {scout: '第一席', partner: '第二席'};
+async function refresh() {
+  try {
+    const response = await fetch('/state', {cache: 'no-store'});
+    if (!response.ok) throw Error('state unavailable');
+    const {public_state: state, result: outcome} = await response.json();
+    const roster = Object.entries(state.players);
+    progress.textContent = '第 ' + state.round + ' 回合 · 投递 ' + state.delivered + '/' + roster.length;
+    players.replaceChildren(...roster.map(([seat, player]) => {
+      const lane = document.createElement('div');
+      lane.className = 'lane';
+      for (const place of ['信箱', '桌边']) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        if (place === player.place) {
+          const pawn = document.createElement('span');
+          pawn.className = 'pawn';
+          pawn.textContent = labels[seat] + ' · ' + player.ap + ' AP' +
+              (player.delivered ? ' · 已投递' : player.ready ? ' · 已准备' : player.has_mail ? ' · 持信' : '');
+          cell.append(pawn);
+        }
+        lane.append(cell);
+      }
+      return lane;
+    }));
+    result.textContent = outcome?.summary || '';
+  } catch (error) {
+    result.textContent = '等待游戏状态';
+  }
+  setTimeout(refresh, 300);
+}
+refresh();
+</script>
+</html>

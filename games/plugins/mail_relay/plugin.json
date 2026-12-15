@@ -1,0 +1,11 @@
+{
+  "protocol": 1,
+  "id": "mail_relay",
+  "name": "值班信箱",
+  "command": ["python", "game.py"],
+  "rules": "我去桌边拿走自己那封信，再回信箱投递。每回合有 2 个行动点。行动点用完时选准备，等所有未完成席位都准备后进入下一回合。用可用的动作继续，直到投递完成。",
+  "modes": [
+    {"id": "solo", "name": "单人", "kind": "solo", "seats": ["scout"]},
+    {"id": "coop", "name": "双人合作", "kind": "coop", "seats": ["scout", "partner"]}
+  ]
+}

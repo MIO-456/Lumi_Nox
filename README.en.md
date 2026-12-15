@@ -145,7 +145,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 main.py                  # zero-setup co-hosting demo
 public_host/             # local console, programme I/O, sessions, audio and VTS
 core/                    # programme flow, events, state, turns and speech arbitration
-minigames/               # Gomoku rules, local bots, match results and browser platform
+minigames/               # Gomoku, game plugin runtime and browser platform
 dialogue/                # conversations, model calls, viewer names and web search
 audio/                   # ASR, TTS, realtime voice and output processing
 settings/                # example character configuration and voice registry
@@ -163,10 +163,9 @@ See [games/README.md](games/README.md) for game entry points and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete data flow.
 The [2026-11-12 update notes (中文)](docs/releases/2026-11-12-source-refresh.md)
 describe the ported improvements and the limits of offline verification.
-Small [prototype contracts and samples (中文)](docs/PROTOTYPE_INTERFACES.md) are
-available for new-game, drawing and singing experiments. Run
-`python -m examples.prototype_contracts` without dependencies or keys. These are
-data contracts and fixtures; the production hosts and services are not included.
+Use the [game plugin guide (中文)](docs/GAME_PLUGINS.md) to run a game with one or
+two model-controlled seats through the public host. Drawing and singing can
+start with [prototype contracts and samples (中文)](docs/PROTOTYPE_INTERFACES.md).
 
 ## Getting started
 

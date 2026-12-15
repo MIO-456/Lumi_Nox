@@ -93,10 +93,10 @@ class HostApp:
             config = runtime_config(self.store.load()) if config is None else copy.deepcopy(config)
             if run_mode == "program":
                 validate_program(config["program"], roles=config["roles"])
-                if config["program"].get("gomoku_port", 8791) == self.control_port:
+                uses_gomoku = any(stage.get("activity") == "gomoku" for stage in config["program"]["stages"])
+                if uses_gomoku and config["program"].get("gomoku_port", 8791) == self.control_port:
                     raise ProviderError("五子棋端口不能与运行台端口相同。")
-                if (any(stage.get("activity") == "gomoku" for stage in config["program"]["stages"])
-                        and not self.capabilities()["gomoku"]):
+                if uses_gomoku and not self.capabilities()["gomoku"]:
                     raise ProviderError("五子棋需要 aiohttp，请安装后体验完整节目；也可先体验聊天。")
             self.run_mode, self.program = run_mode, None
             self._new_session(config, managed=run_mode == "program")
