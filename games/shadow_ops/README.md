@@ -66,11 +66,35 @@ shadow_ops/
     └── online.js   联机端主逻辑（房主权威 + 客户端意图）
 ```
 
+## 接入游戏 Agent（插件）
+
+`games/plugins/shadow_ops/` 是给通用游戏 Agent 宿主用的插件：有头浏览器里的规则继续由
+`online.html` 房主权威结算，插件只用无头 Edge 起房，把 `start / status / observe / act /
+receipt / stop` 的 JSON 协议翻译成页面操作。
+
+- 两种玩法：`solo`（单人，一名 `lead`）和 `coop`（双人合作，`lead` + `partner`）
+- 每个席位只能看到自己的位置、生命、行动点、任务进度、视野内的敌人和队友，以及当下合法动作
+- 观众画面走回环 HTTP 地址（`view_url`），只显示公开局面和公开事件
+- `act` 带 `revision` 和 `action_id`：过期版本和非法动作会被拒绝，同一 `action_id` 重发复用回执、不会重复扣 AP
+- 验收默认用固定种子 31 的「破坏关键设备」关卡（单任务、目标明确）
+
+观众画面（只显示公开局面与公开事件）：
+
+![暗影行动观众画面](docs/agent-viewer.png)
+
+在仓库根目录验收（真实模型需要 `LUMI_GAME_API_KEY` 或已在公开宿主里配置模型服务）：
+
+```bash
+python -m public_host.verify_game plugin_shadow_ops__solo --role Lumi --offline
+python -m public_host.verify_game plugin_shadow_ops__coop --role Lumi --role Nox --offline
+python -m public_host.verify_game plugin_shadow_ops__solo --role Lumi
+python -m public_host.verify_game plugin_shadow_ops__coop --role Lumi --role Nox
+```
+
 ## 边界
 
 这里发布的是**可独立运行的原型**本身：没有打包后的二进制，不含构建脚本、
-调试截图和开发期备份文件，也没有接入 `minigames/contracts.py` 的 AI 决策接口。
-如果后续要让 AI 参与对局，需要先和维护者确认最小接口，再补 bridge 与回归测试。
+调试截图和开发期备份文件；AI 参与走上面的独立插件，不改动网页端接口。
 
 ## 许可
 
