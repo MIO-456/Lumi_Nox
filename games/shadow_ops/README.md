@@ -34,8 +34,9 @@ python -m games.shadow_ops.server
 1. `js/config.js` 里填了 Supabase 项目地址与 anon key → 此时才会去 CDN 拉 Supabase SDK，
    走 Supabase Realtime（可跨网络）
 2. 没填（默认）→ 同源多开走 `BroadcastChannel`，即同一浏览器两个标签页
-3. 浏览器不支持 `BroadcastChannel` → 联机入口会提示换浏览器，**不会**自动退回单机；
-   想单人玩不用换页面，直接在 `online.html` 建一个单人房就行
+3. 浏览器不支持 `BroadcastChannel` → 联机入口当场报错并提示换浏览器，**不会**自动退回单机。
+   单人房走的是同一条通道，所以这个条件下 `online.html` 建不了房；
+   只想看地形与视线效果的话，打开 `index.html` 的单机实验版
 
 因为 SDK 是按需加载的，`config.js` 空配置时即使屏蔽外网也能正常开同机局。
 
@@ -48,8 +49,10 @@ python -m games.shadow_ops.server
 - 结算时房主可以「托管卡住的席位」，按「行动完毕」处理并写进日志。
   托管**只对当前回合生效**，下一回合他正常行动就自动解除，不会被一直挂在掉线里
 - 撤离要求活着的人全都在撤离点上。万一座位上有人确认回不来，剩下的人就永远撤不出去了，
-  这种情况下房主可以点「结束本局」中止对局，再开一局
-- 用**原来的代号**重新加入即可拿回自己的席位
+  这种情况下房主可以点「结束本局」中止对局，再开一局；
+  被确认离席的席位会在「再来一局」时释放，不会又挂回名单里让人接着等
+- 用**原来的代号**重新加入即可拿回自己的席位（这一局内有效；已经被房主确认离席的席位，
+  人真回来了也会自动撤回释放，不会在重开时被踢掉）
 
 ## 文件
 
@@ -78,9 +81,25 @@ receipt / stop` 的 JSON 协议翻译成页面操作。
 - `act` 带 `revision` 和 `action_id`：过期版本和非法动作会被拒绝，同一 `action_id` 重发复用回执、不会重复扣 AP
 - 验收默认用固定种子 31 的「破坏关键设备」关卡（单任务、目标明确）
 
-观众画面（只显示公开局面与公开事件）：
+观众画面展示可公开的地图、两名特工的位置与状态、任务、警戒和结算；未揭晓的敌人不会出现在页面上。
 
 ![暗影行动观众画面](docs/agent-viewer.png)
+
+### 安装要求与启动检查
+
+插件依赖：
+
+- Python 3.11+ 与 `playwright` Python 包：`pip install playwright`
+- Microsoft Edge（系统已安装的稳定版即可；插件会优先使用本机 Edge 路径，找不到时用 Playwright 的 `msedge` 通道；没有系统 Edge 时可执行 `python -m playwright install msedge`）
+- 想先确认环境可用，在仓库根目录跑一次浏览器启动检查：
+
+```bash
+python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(channel='msedge', headless=True); b.close(); p.stop(); print('playwright + msedge ok')"
+```
+
+启动检查通过后，再用下面的验收命令。插件起浏览器大约要几秒；如果 Playwright 或 Edge 缺失、
+启动失败，`status` 会返回失败而不是一直卡在「浏览器启动中」，宿主会停止本局并释放已分配的
+浏览器、驱动和监听端口。
 
 在仓库根目录验收（真实模型需要 `LUMI_GAME_API_KEY` 或已在公开宿主里配置模型服务）：
 

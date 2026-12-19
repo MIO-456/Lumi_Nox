@@ -10,10 +10,10 @@ from __future__ import annotations
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-import subprocess
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, RLock, Thread
+from time import sleep
 
 from minigames.plugins.sdk import serve
 
@@ -27,20 +27,149 @@ SEATS = {"solo": ("lead",), "coop": ("lead", "partner")}
 VIEW_HTML = """<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>暗影行动 · 观众画面</title>
 <style>
- body{margin:0;background:#0b1118;color:#cfe0ee;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}
- #wrap{max-width:720px;margin:24px auto;padding:0 16px}
- h1{font-size:18px;color:#ffd666;letter-spacing:2px}
- pre{background:#111a24;border:1px solid #22303f;border-radius:6px;padding:12px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}
- .tip{color:#5b7085;font-size:12px}
-</style></head><body><div id="wrap">
-<h1>暗影行动 · 观众画面</h1>
-<div class="tip">只显示公开局面，不包含敌人位置和未公开信息</div>
-<pre id="out">连接中…</pre>
+ *{box-sizing:border-box}
+ body{margin:0;background:#0b1118;color:#cfe0ee;font:13px/1.45 "Microsoft YaHei",system-ui,sans-serif}
+ #app{max-width:1220px;margin:10px auto;padding:0 14px}
+ header{display:flex;align-items:baseline;gap:14px;height:34px;margin-bottom:6px}
+ h1{font-size:18px;margin:0;color:#ffd666;letter-spacing:2px}
+ .meta{color:#8fa6ba}.meta b{color:#e8f2fb}
+ #layout{display:grid;grid-template-columns:630px minmax(0,1fr);gap:14px;align-items:start}
+ #mapWrap{position:relative}
+ canvas{display:block;width:630px;height:434px;border:1px solid #22303f;border-radius:6px;background:#0b1118}
+ #events{margin-top:8px;height:142px;background:#111a24;border:1px solid #22303f;border-radius:6px;padding:8px 10px;overflow:hidden}
+ #events h2,.panel h2{font-size:13px;margin:0 0 6px;color:#8fa6ba;font-weight:normal;letter-spacing:1px}
+ #events ul{list-style:none;margin:0;padding:0}
+ #events li{height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #events li span.slot{color:#ffd666}
+ .panel{background:#111a24;border:1px solid #22303f;border-radius:6px;padding:10px 12px;margin-bottom:10px}
+ .mission-title{font-size:15px;color:#ffd666;margin-bottom:6px}
+ .task{display:flex;justify-content:space-between;gap:8px;color:#bfd1e2;padding:2px 0}
+ .task.done{color:#4ee1a0}
+ .agent{display:flex;align-items:center;gap:8px;padding:4px 0}
+ .dot{width:10px;height:10px;border-radius:50%;flex:none}
+ .agent .name{min-width:96px;color:#e8f2fb}
+ .agent .state{color:#8fa6ba}
+ .bar{flex:1;height:6px;background:#1b2836;border-radius:3px;overflow:hidden}
+ .bar i{display:block;height:100%;background:#4ee1a0}
+ .result{background:#12251d;border-color:#2c6b52;color:#4ee1a0;font-size:15px}
+ .result.loss{background:#2a1618;border-color:#6b2c33;color:#ff8080}
+ .tip{color:#5b7085;font-size:12px;margin-top:6px}
+</style></head><body><div id="app">
+<header>
+ <h1>暗影行动 · 观众画面</h1>
+ <div class="meta">阶段 <b id="phase">连接中…</b></div>
+ <div class="meta">回合 <b id="turn">-</b></div>
+ <div class="meta">警戒 <b id="alert">-</b></div>
+ <div class="tip" style="margin:0 0 0 auto">只显示公开局面，未揭晓的敌人隐藏</div>
+</header>
+<div id="layout">
+ <section>
+  <div id="mapWrap"><canvas id="map" width="630" height="434"></canvas></div>
+  <div id="events"><h2>公开事件</h2><ul id="eventList"></ul></div>
+ </section>
+ <aside>
+  <div class="panel" id="mission"></div>
+  <div class="panel" id="agents"></div>
+  <div class="panel" id="resultPanel" style="display:none"></div>
+ </aside>
+</div>
 </div><script>
+const C=14, FLOORS={0:'#242d38',1:'#2c2f3a',2:'#1f3238',3:'#0c121a',4:'#3a4654'};
+const PROP_COLORS={desk:'#6b5b47',chair:'#55606b',cabinet:'#57606f',rack:'#3f6f7a',crate:'#7a5d3b',table:'#6b5b47',server:'#3b5f78',plant:'#3f6b4f'};
+const SEAT_COLORS={lead:'#4ee1a0',partner:'#5aa9ff'};
+const KIND={doc:'文件',hack:'终端',sabotage:'破坏设备',kill:'清除目标'};
+function seatName(slot){return slot==='lead'?'特工1':slot==='partner'?'特工2':(slot||'');}
+function el(id){return document.getElementById(id);}
+function draw(d){
+ const cv=el('map'), ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height);
+ const m=d['地图']||{}, cells=m.cells||[], closed=new Set((m.closed||[]).map(Number));
+ const W=m.w||45,H=m.h||31;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const i=y*W+x; let col=FLOORS[cells[i]]||'#242d38';
+  if(cells[i]===4) col=closed.has(i)?'#b86b2e':'#665a3c';
+  ctx.fillStyle=col; ctx.fillRect(x*C,y*C,C,C);
+  if(cells[i]===3){ctx.strokeStyle='#121c27';ctx.lineWidth=1;ctx.strokeRect(x*C+.5,y*C+.5,C-1,C-1);}
+ }
+ for(const p of (m.props||[])){
+  ctx.fillStyle=PROP_COLORS[p.type]||'#495566';
+  const px=(p.x||0)*C, py=(p.y||0)*C, pw=(p.w||1)*C, ph=(p.h||1)*C;
+  ctx.fillRect(px+1,py+1,Math.max(2,pw-2),Math.max(2,ph-2));
+ }
+ const obj=d['目标']; if(obj){
+  ctx.strokeStyle='#ffd666'; ctx.lineWidth=2; ctx.strokeRect(obj[0]*C+2,obj[1]*C+2,C-4,C-4);
+  ctx.fillStyle='rgba(255,214,102,.25)'; ctx.fillRect(obj[0]*C+2,obj[1]*C+2,C-4,C-4);
+ }
+ const tasks=d['任务目标']||[];
+ for(const t of tasks){ if(t['完成']||!t['位置']) continue;
+  const [tx,ty]=t['位置']; ctx.strokeStyle='#ff9a5d'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(tx*C+C/2,ty*C+2); ctx.lineTo(tx*C+C-2,ty*C+C/2);
+  ctx.lineTo(tx*C+C/2,ty*C+C-2); ctx.lineTo(tx*C+2,ty*C+C/2); ctx.closePath(); ctx.stroke();
+ }
+ for(const e of (d['已发现敌人']||[])){
+  const ex=e.x*C+C/2, ey=e.y*C+C/2;
+  ctx.fillStyle='#ff6b6b'; ctx.beginPath(); ctx.moveTo(ex,ey-6); ctx.lineTo(ex+6,ey+5); ctx.lineTo(ex-6,ey+5); ctx.closePath(); ctx.fill();
+ }
+ for(const a of (d['队员']||[])){
+  if(typeof a.x!=='number') continue;
+  const ax=a.x*C+C/2, ay=a.y*C+C/2;
+  ctx.beginPath(); ctx.arc(ax,ay,5.5,0,Math.PI*2);
+  ctx.fillStyle=a.alive?(SEAT_COLORS[a.id]||'#cfe0ee'):'#55606b'; ctx.fill();
+  ctx.lineWidth=1.5; ctx.strokeStyle='#0b1118'; ctx.stroke();
+  ctx.fillStyle=a.alive?'#0b1118':'#cfe0ee'; ctx.font='bold 9px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(a.id==='partner'?'2':'1',ax,ay+0.5);
+  if(!a.alive){ctx.strokeStyle='#ff8080';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(ax-4,ay-4);ctx.lineTo(ax+4,ay+4);ctx.moveTo(ax+4,ay-4);ctx.lineTo(ax-4,ay+4);ctx.stroke();}
+ }
+ const res=d['终局'];
+ if(res&&res.summary){
+  ctx.fillStyle='rgba(8,14,20,.78)'; ctx.fillRect(0,0,cv.width,34);
+  ctx.fillStyle=res.outcome==='loss'?'#ff8080':res.outcome==='aborted'?'#ffd666':'#4ee1a0';
+  ctx.font='bold 15px "Microsoft YaHei",system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(res.summary,cv.width/2,17);
+ }
+}
+function render(d){
+ el('phase').textContent=d['阶段']||'-';
+ el('turn').textContent=d['回合']==null?'-':d['回合'];
+ el('alert').textContent=(d['警戒']==null?'-':d['警戒'])+'/10';
+ draw(d);
+ const tasks=d['任务进度']||[];
+ el('mission').innerHTML='<h2>任务</h2><div class="mission-title"></div><div id="taskList"></div>';
+ el('mission').querySelector('.mission-title').textContent=d['任务']||'（无）';
+ const tl=el('taskList');
+ for(const t of tasks){
+  const div=document.createElement('div'); div.className='task'+(t['完成']?' done':'');
+  const name=document.createElement('span'); name.textContent=(KIND[t['类型']]||t['类型']||'任务')+(t['名称']?' · '+t['名称']:'');
+  const pr=document.createElement('span'); pr.textContent=t['完成']?'完成':((t['进度']||0)+'/'+(t['需要']||1));
+  div.append(name,pr); tl.appendChild(div);
+ }
+ const ap=el('agents'); ap.innerHTML='<h2>特工</h2>';
+ for(const a of (d['队员']||[])){
+  const row=document.createElement('div'); row.className='agent';
+  const dot=document.createElement('span'); dot.className='dot'; dot.style.background=a.alive?(SEAT_COLORS[a.id]||'#cfe0ee'):'#55606b';
+  const nm=document.createElement('span'); nm.className='name';
+  nm.textContent=seatName(a.id)+(a.clsName?' · '+a.clsName:'');
+  const bar=document.createElement('span'); bar.className='bar';
+  const fill=document.createElement('i'); fill.style.width=Math.max(0,Math.min(100,Math.round((a.hp||0)/(a.maxHp||1)*100)))+'%';
+  if(!a.alive){fill.style.background='#55606b';} else if((a.hp||0)/(a.maxHp||1)<=0.4){fill.style.background='#ff9a5d';}
+  bar.appendChild(fill);
+  const st=document.createElement('span'); st.className='state';
+  st.textContent=(a.alive?('HP '+a.hp+'/'+a.maxHp+' · AP '+a.ap+(a.ready?' · 已完毕':'')):'阵亡')+' · ('+a.x+','+a.y+')';
+  row.append(dot,nm,bar,st); ap.appendChild(row);
+ }
+ const rp=el('resultPanel'), res=d['终局'];
+ if(res&&res.summary){rp.style.display='';rp.className='panel result'+(res.outcome==='loss'?' loss':'');rp.textContent=res.summary;}
+ else{rp.style.display='none';}
+ const ul=el('eventList'); ul.innerHTML='';
+ for(const f of (d['事件']||[]).slice().reverse()){
+  const li=document.createElement('li');
+  if(f.slot){const s=document.createElement('span');s.className='slot';s.textContent='['+seatName(f.slot)+'] ';li.appendChild(s);}
+  li.appendChild(document.createTextNode(f.text||''));
+  ul.appendChild(li);
+ }
+}
 async function tick(){try{
-  const r=await fetch('/state',{cache:'no-store'});
-  document.getElementById('out').textContent=JSON.stringify(await r.json(),null,2);
-}catch(e){document.getElementById('out').textContent='连接断开';}}
+ const r=await fetch('/state',{cache:'no-store'}); render(await r.json());
+}catch(e){el('phase').textContent='连接断开';}}
 tick();setInterval(tick,800);
 </script></body></html>
 """
@@ -72,14 +201,44 @@ SETUP_JS = """
 
 STATUS_JS = """
 () => {
-  const g = window.__game, s = g.state;
+  const g = window.__game, s = g.state, m = g.map, SOP = window.SOP, d = window.__SOP_DEBUG;
   if (!s) return null;
   const tasks = (s.mission && s.mission.tasks) || [];
+  /* 观众页只拿公开信息：地图/家具/任务/两人状态，以及已经揭晓或正被任意存活特工看见的敌人 */
+  const revealed = [];
+  const prevMe = s.agents.length ? s.agents[0].id : '';
+  for (const e of s.enemies) {
+    if (e.hp <= 0) continue;
+    let seen = e.revealUntil && e.revealUntil >= s.turn;
+    if (!seen) {
+      for (const a of s.agents) {
+        if (!a.alive) continue;
+        d.setMe(a.id);
+        if (g.sees(e.x, e.y)) { seen = true; break; }
+      }
+    }
+    if (seen) revealed.push({name: e.name, x: e.x, y: e.y, hp: e.hp});
+  }
+  if (prevMe) d.setMe(prevMe);
   return {
     over: s.over || null, turn: s.turn, alert: s.alert,
     title: (s.mission && s.mission.title) || '',
-    tasks: tasks.map(t => ({kind: t.kind, done: !!t.done, prog: t.prog || 0, need: t.need || 1})),
-    agents: s.agents.map(a => ({id: a.id, alive: !!a.alive, hp: a.hp, ap: a.ap, ready: !!a.ready}))
+    tasks: tasks.map(t => ({kind: t.kind, done: !!t.done, prog: t.prog || 0, need: t.need || 1,
+                            name: t.name || '', from: t.from ? [t.from.x, t.from.y] : null})),
+    agents: s.agents.map(a => ({id: a.id, alive: !!a.alive, hp: a.hp, maxHp: a.maxHp, ap: a.ap,
+                                ready: !!a.ready, x: a.x, y: a.y, cls: a.cls,
+                                clsName: (SOP.CLASSES[a.cls] && SOP.CLASSES[a.cls].name) || ''})),
+    objective: s.objective ? [s.objective.x, s.objective.y] : null,
+    map: m ? {
+      w: SOP.W, h: SOP.H,
+      cells: Array.prototype.slice.call(m.map),
+      closed: Object.keys(s.doors || {}).map(k => Number(k)),
+      props: (m.props || []).map(p => ({type: p.type, x: p.x, y: p.y, w: p.w || 1, h: p.h || 1})),
+      objective: s.objective ? [s.objective.x, s.objective.y] : null,
+      tasks: tasks.map(t => ({kind: t.kind, done: !!t.done, prog: t.prog || 0, need: t.need || 1,
+                              from: t.from ? [t.from.x, t.from.y] : null}))
+    } : null,
+    enemies: revealed
   };
 }
 """
@@ -94,7 +253,10 @@ OBSERVE_JS = """
   const tasks = (s.mission && s.mission.tasks) || [];
   const left = tasks.filter(t => !t.done);
   const DIRS = [[0, -1, '北', 'move_n'], [0, 1, '南', 'move_s'], [-1, 0, '西', 'move_w'], [1, 0, '东', 'move_e']];
-  const enemyAt = (x, y) => s.enemies.some(e => e.hp > 0 && e.x === x && e.y === y);
+  /* 寻路、站位和动作排序只用本席位已经知道的信息：
+     看不见、也没被标记的敌人不参与判断，实际碰撞由房主在行动时裁定。 */
+  const knownEnemy = (e) => e.hp > 0 && (g.sees(e.x, e.y) || (e.revealUntil && e.revealUntil >= s.turn));
+  const enemyAt = (x, y) => s.enemies.some(e => knownEnemy(e) && e.x === x && e.y === y);
   const touches = (a, t) => (t.cells || []).some(c => Math.abs(a.x - c[0]) + Math.abs(a.y - c[1]) === 1);
   const cost = (x, y, ex, ey) => { const p = SOP.findPath(m, x, y, ex, ey); return p ? p.cost : null; };
 
@@ -367,20 +529,8 @@ def _edge_path():
     return None
 
 
-def _kill_leftover_browsers():
-    """Edge 无头实例关得慢，回执后异步把带 Playwright 临时配置目录的 msedge 进程树收掉。"""
-    script = ("$p = Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-              "Where-Object { $_.CommandLine -match 'playwright_chromiumdev_profile' }; "
-              "foreach($x in $p){ & taskkill /F /T /PID $x.ProcessId 2>$null | Out-Null }")
-    try:
-        flags = 0x08000000
-        info = subprocess.STARTUPINFO()
-        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        subprocess.Popen(["powershell", "-NoProfile", "-Command", script],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=flags, startupinfo=info)
-    except Exception:
-        pass
+class _Aborted(Exception):
+    pass
 
 
 class GameWorker(Thread):
@@ -393,10 +543,19 @@ class GameWorker(Thread):
         self.seed = seed
         self.names = names
         self.inbox = Queue()
-        self.ready = Event()
         self.failed = None
+        self.cleanup_error = None
+        self.page = None
+        self.browser = None
+        self._playwright = None
+        self._abort = Event()
+
+    def request_stop(self):
+        self._abort.set()
 
     def submit(self, op, args=None, timeout=3.5):
+        if not self.is_alive():
+            raise RuntimeError("browser closed")
         done = Event()
         box = {}
         self.inbox.put((op, args, done, box))
@@ -406,6 +565,10 @@ class GameWorker(Thread):
             raise RuntimeError(box["error"])
         return box.get("data")
 
+    def _check_abort(self):
+        if self._abort.is_set():
+            raise _Aborted()
+
     def _handle(self, op, args):
         page = self.page
         if op == "observe":
@@ -413,75 +576,154 @@ class GameWorker(Thread):
         if op == "act":
             slot, action = args
             out = page.evaluate(ACT_JS, [slot, action])
-            self.game._ingest(page.evaluate(STATUS_JS))
+            self.game._ingest(page.evaluate(STATUS_JS), actor=slot)
             return out
         if op == "status":
             return self.game._ingest(page.evaluate(STATUS_JS))
-        if op == "stop":
-            return True
         raise ValueError(op)
 
+    def _cleanup_once(self):
+        """只回收这个 GameWorker 自己创建的 page / browser / Playwright 驱动。"""
+        errors = []
+        page_error = None
+        if self.page is not None:
+            try:
+                if not self.page.is_closed():
+                    self.page.close()
+                self.page = None
+            except Exception as exc:
+                page_error = "page: %s" % exc
+                try:
+                    if self.page.is_closed():
+                        self.page = None
+                        page_error = None
+                except Exception:
+                    pass
+        if self.browser is not None:
+            try:
+                self.browser.close()
+                self.browser = None
+            except Exception as exc:
+                try:
+                    if not self.browser.is_connected():
+                        self.browser = None
+                    else:
+                        errors.append("browser: %s" % exc)
+                except Exception:
+                    errors.append("browser: %s" % exc)
+            else:
+                # 浏览器正常关掉后 page 必然也不在了
+                page_error = None
+                self.page = None
+        if page_error and self.page is not None:
+            errors.append(page_error)
+        if self._playwright is not None:
+            try:
+                self._playwright.stop()
+                self._playwright = None
+            except Exception as exc:
+                errors.append("playwright: %s" % exc)
+        if self.browser is not None:
+            try:
+                if not self.browser.is_connected():
+                    self.browser = None
+                else:
+                    errors.append("browser still connected")
+            except Exception:
+                pass
+        self.cleanup_error = "; ".join(errors) if errors else None
+        return not errors
+
+    def _cleanup_or_wait_for_retry(self):
+        for _ in range(3):
+            if self._cleanup_once():
+                return
+            sleep(0.15)
+        while True:
+            try:
+                op, _args, done, box = self.inbox.get(timeout=0.25)
+            except Empty:
+                if self._cleanup_once():
+                    return
+                continue
+            if op == "stop":
+                ok = self._cleanup_once()
+                box["data"] = ok
+                done.set()
+                if ok:
+                    return
+            else:
+                box["error"] = "browser closed"
+                done.set()
+
+    def _boot(self):
+        from playwright.sync_api import sync_playwright
+        self._check_abort()
+        self._playwright = sync_playwright().start()
+        self._check_abort()
+        edge = _edge_path()
+        launch = {"headless": True, "args": ["--disable-gpu", "--mute-audio", "--no-first-run"]}
+        if edge:
+            launch["executable_path"] = edge
+        else:
+            launch["channel"] = "msedge"
+        self.browser = self._playwright.chromium.launch(**launch)
+        self._check_abort()
+        self.page = self.browser.new_page()
+        self.page.goto(self.url + "online.html?dbg=1&nointro&auto=1&name=" + self.names[0])
+        # 等 auto 建房整个完成（房主先 join 再建世界加人），不然它的 then 会盖掉我们的世界
+        self.page.wait_for_function(
+            "() => window.__game && window.__game.state && window.__game.state.agents.length > 0",
+            timeout=20000)
+        self._check_abort()
+        self.page.wait_for_timeout(150)
+        info = None
+        for _ in range(3):
+            self._check_abort()
+            info = self.page.evaluate(SETUP_JS, {"seed": self.seed, "names": self.names})
+            self.page.wait_for_timeout(250)
+            if (info and info.get("seed") == self.seed and info.get("nav") and
+                    self.page.evaluate("() => window.__game.state.seed === %d && window.__game.state.agents.length === %d"
+                                       % (self.seed, len(self.names)))):
+                break
+        else:
+            raise RuntimeError("game setup failed")
+        self.game._ingest(self.page.evaluate(STATUS_JS))
+        if self._abort.is_set():
+            raise _Aborted()
+
     def run(self):
-        stop = False
         try:
-            from playwright.sync_api import sync_playwright
-            self._playwright = sync_playwright().start()
-            edge = _edge_path()
-            launch = {"headless": True, "args": ["--disable-gpu", "--mute-audio", "--no-first-run"]}
-            if edge:
-                launch["executable_path"] = edge
-            else:
-                launch["channel"] = "msedge"
-            self.browser = self._playwright.chromium.launch(**launch)
-            self.page = self.browser.new_page()
-            self.page.goto(self.url + "online.html?dbg=1&nointro&auto=1&name=" + self.names[0])
-            # 等 auto 建房整个完成（房主先 join 再建世界加人），不然它的 then 会盖掉我们的世界
-            self.page.wait_for_function(
-                "() => window.__game && window.__game.state && window.__game.state.agents.length > 0",
-                timeout=20000)
-            self.page.wait_for_timeout(150)
-            info = None
-            for _ in range(3):
-                info = self.page.evaluate(SETUP_JS, {"seed": self.seed, "names": self.names})
-                self.page.wait_for_timeout(250)
-                if (info and info.get("seed") == self.seed and info.get("nav") and
-                        self.page.evaluate("() => window.__game.state.seed === %d && window.__game.state.agents.length === %d"
-                                           % (self.seed, len(self.names)))):
-                    break
-            else:
-                raise RuntimeError("game setup failed")
-            self.game._ingest(self.page.evaluate(STATUS_JS))
+            self._boot()
             self.game._booted.set()
+        except _Aborted:
+            self._cleanup_or_wait_for_retry()
+            return
         except Exception as exc:
             self.failed = repr(exc)
-            self.game._boot_failed = True
+            with self.game.lock:
+                self.game._boot_failed = True
+                self.game._boot_error = self.failed
+            self.game._shutdown_http()
+            self._cleanup_or_wait_for_retry()
             return
-        while not stop:
+        while True:
             try:
                 op, args, done, box = self.inbox.get(timeout=0.2)
             except Empty:
+                continue
+            if op == "stop":
+                ok = self._cleanup_once()
+                box["data"] = ok
+                done.set()
+                if ok:
+                    return
                 continue
             try:
                 box["data"] = self._handle(op, args)
             except Exception as exc:
                 box["error"] = repr(exc)
-            if op == "stop":
-                stop = True
             done.set()
-        try:
-            if self.page is not None:
-                self.page.close()
-        except Exception:
-            pass
-        try:
-            if self.browser is not None:
-                self.browser.close()
-        except Exception:
-            pass
-        try:
-            self._playwright.stop()
-        except Exception:
-            pass
 
 
 class ShadowOps:
@@ -490,6 +732,7 @@ class ShadowOps:
         self.http = None
         self.worker = None
         self.lock = RLock()
+        self._lifecycle = RLock()
         self.revision = 0
         self.fact_seq = 0
         self.facts = []
@@ -497,19 +740,28 @@ class ShadowOps:
         self._result = None
         self._booted = Event()
         self._boot_failed = False
+        self._boot_error = ""
         self._stopped = False
 
     # ---------- 观众画面 ----------
     def public_view(self):
         with self.lock:
+            raw = self._last
+            tasks = raw.get("tasks") or []
+            stage = "启动失败" if self._boot_failed and not raw else ("运行中" if raw else "启动中")
             return {
                 "game": "shadow_ops",
-                "阶段": "运行中" if self._last else "启动中",
-                "回合": self._last.get("turn"),
-                "警戒": self._last.get("alert"),
-                "任务": self._last.get("title", ""),
-                "任务进度": self._last.get("tasks", []),
-                "队员": self._last.get("agents", []),
+                "阶段": stage,
+                "回合": raw.get("turn"),
+                "警戒": raw.get("alert"),
+                "任务": raw.get("title", ""),
+                "任务进度": [{"类型": t.get("kind"), "进度": t.get("prog"), "需要": t.get("need"),
+                          "完成": t.get("done"), "名称": t.get("name", "")} for t in tasks],
+                "任务目标": [{"完成": t.get("done"), "位置": t.get("from")} for t in tasks],
+                "队员": raw.get("agents", []),
+                "地图": raw.get("map"),
+                "目标": raw.get("objective"),
+                "已发现敌人": raw.get("enemies", []),
                 "终局": self._result,
                 "事件": self.facts[-6:],
             }
@@ -519,6 +771,18 @@ class ShadowOps:
         self.http = ViewerServer(("127.0.0.1", 0), handler)
         Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         return f"http://127.0.0.1:{self.http.server_port}/"
+
+    def _shutdown_http(self):
+        with self._lifecycle:
+            if self.http is None:
+                return True
+            try:
+                self.http.shutdown()
+                self.http.server_close()
+            except Exception:
+                return False
+            self.http = None
+            return True
 
     # ---------- 生命周期 ----------
     def start(self, mode, seed):
@@ -535,23 +799,29 @@ class ShadowOps:
         return url
 
     def stop(self):
-        if self._stopped:
+        with self._lifecycle:
+            if self._stopped:
+                return True
+        worker = self.worker
+        if worker is not None:
+            if worker.is_alive():
+                worker.request_stop()
+                try:
+                    worker.submit("stop", None, timeout=2.5)
+                except Exception:
+                    pass
+                worker.join(timeout=1.0)
+                if worker.is_alive():
+                    return False
+            if worker.cleanup_error:
+                return False
+        if not self._shutdown_http():
+            return False
+        with self._lifecycle:
+            if worker is not None and worker.is_alive():
+                return False
+            self._stopped = True
             return True
-        self._stopped = True
-        if self.worker is not None and self.worker.is_alive():
-            try:
-                self.worker.submit("stop", None, timeout=1.2)
-            except Exception:
-                pass
-        if self.http is not None:
-            try:
-                self.http.shutdown()
-                self.http.server_close()
-            except Exception:
-                pass
-            self.http = None
-        _kill_leftover_browsers()
-        return True
 
     # ---------- 读状态 ----------
     def _snapshot(self):
@@ -559,14 +829,14 @@ class ShadowOps:
             return None
         return self.worker.submit("status", None, timeout=3.0)
 
-    def _ingest(self, raw):
+    def _ingest(self, raw, actor=None):
         if not raw:
             raise RuntimeError("no game state")
         with self.lock:
             tasks = raw.get("tasks") or []
             agents = raw.get("agents") or []
             prev = self._last
-            # 事件：只写观众和玩家都知道的事
+            # 事件：只写观众和玩家都知道的事；能确认操作者的带 slot，正文不再写席位代号
             if prev:
                 old_tasks = prev.get("tasks") or []
                 for i, t in enumerate(tasks):
@@ -575,14 +845,14 @@ class ShadowOps:
                         kind = t.get("kind")
                         text = {"doc": "文件到手", "hack": "终端破译完成",
                                 "sabotage": "炸药已贴好", "kill": "关键目标已清除"}.get(kind, "任务有进展")
-                        self._fact(None, text)
+                        self._fact(actor, text)
                     elif not t.get("done") and (t.get("prog") or 0) > (old.get("prog") or 0):
-                        self._fact(None, "任务进度 %s/%s" % (t.get("prog"), t.get("need")))
+                        self._fact(actor, "任务进度 %s/%s" % (t.get("prog"), t.get("need")))
                 old_agents = {a.get("id"): a for a in prev.get("agents") or []}
                 for a in agents:
                     oa = old_agents.get(a.get("id"))
                     if oa and oa.get("alive") and not a.get("alive"):
-                        self._fact(a.get("id"), "%s 倒下了" % a.get("id"))
+                        self._fact(a.get("id"), "倒下了")
                 if raw.get("turn") != prev.get("turn") and raw.get("turn"):
                     self._fact(None, "第 %s 回合开始" % raw.get("turn"))
             over = raw.get("over")
@@ -613,6 +883,8 @@ class ShadowOps:
     def status(self):
         with self.lock:
             raw = self._last
+            if self._boot_failed and not raw:
+                raise RuntimeError("browser_start_failed: %s" % self._boot_error)
             if not raw:
                 return {"revision": self.revision, "active_slots": [],
                         "public_state": {"状态": "浏览器启动中"}, "facts": [], "result": None}
