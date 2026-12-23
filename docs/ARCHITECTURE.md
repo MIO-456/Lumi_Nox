@@ -76,12 +76,12 @@ public I/O. A private production-director candidate delegates to the same core;
 its production deployment and real livestream verification are still pending.
 
 New games can use the [game plugin protocol (中文)](GAME_PLUGINS.md) for one or two model-controlled seats and a browser view.
-The original activity uses the Gomoku rules and local move algorithms in
-`minigames/`, not LLM-driven play. Preparation makes the board available without
-moving; activation starts the game. Match results follow the director's clock,
-and result speech waits for exact request/task outcomes before moving on. A stop
-timeout remains an error, not a completed transition. The browser platform is
-reused between game segments and closed when the programme releases its activity.
+The original activity uses local Gomoku rules and move algorithms in `minigames/`.
+Preparation makes the board available. Moves begin on activation. The director times the match,
+checks the exact result speech outcome and treats stop timeouts as errors.
+The browser platform survives segments until the programme releases the activity.
+
+The [Lumine 2 example](LUMINE_REALTIME.md) separates continuous input from speech. It uses a real Session with simulated game feedback and includes an adapter for a separately installed client. It sends no OS input and adds no desktop game to the console.
 
 This host does not automatically connect ASR, realtime voice, long-term memory,
 other game modules, Bilibili input or OBS control. The following overview also

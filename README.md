@@ -49,6 +49,7 @@ python -m public_host
 |---|---|---|
 | 怎样把自己的角色实际接起来 | 本机配置页、兼容模型与语音接口、播放收尾、取消与可选 VTS 嘴型 | [public_host/](public_host/)、[使用指南](docs/PUBLIC_HOST.md) |
 | 怎样运行一场有游戏的节目 | 节目单、计时、准备/激活/停止与整场结算；首个活动为网页五子棋 | [core/program/](core/program/)、[公开中控指南](docs/PUBLIC_DIRECTOR.md) |
+| 怎样让主播边操作边说话 | 用 Lumine 2 生成动作，把游戏结果交给角色会话。运行 `python -m examples.lumine_realtime` 可看无声模拟 | [实时游戏接入](docs/LUMINE_REALTIME.md) |
 | 两位角色怎样轮流接话 | 点名路由、观众消息队列、轮换与跨角色历史镜像 | [core/speaker_scheduler.py](core/speaker_scheduler.py)、[dialogue/conversation.py](dialogue/conversation.py) |
 | 怎样避免同时占用语音输出 | 发声前申请、完成后释放，支持排队、丢弃和打断策略 | [core/speech_output_arbiter.py](core/speech_output_arbiter.py) |
 | 模块怎样共享节目状态 | 进程内事件总线与全局状态机 | [core/event_bus.py](core/event_bus.py)、[core/state_machine.py](core/state_machine.py) |
@@ -96,7 +97,7 @@ dialogue/                 # 对话编排、模型调用、观众名称和联网�
 audio/                    # ASR、TTS、实时语音与播放处理
 settings/                 # 示例角色配置与音色适配
 interfaces/               # 游戏规则、画板消息和歌曲资产契约
-examples/                 # 无需密钥的原型数据与临时音轨样本
+examples/                 # Lumine 2 接线示例、原型数据与临时音轨样本
 memory/                   # 记忆存储、提取与衰减
 games/                    # 游戏桥接与决策
 tests/                    # 公开核心与宿主检查（外部服务由测试替身替代）
